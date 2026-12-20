@@ -9,7 +9,7 @@
 - [元素循环圈塔防](elemental_loop_td.html) - 元素循环塔防游戏
 - [三消塔防无尽版](tower-defense.html) - 一个三消塔防游戏
 - [俄罗斯方块](tetris.html) - Game Boy 风格的俄罗斯方块游戏
-- [AI Chat](ai-chat.html) - 支持多模型配置的 AI 聊天客户端
+- [Chat](ai-chat.html) - 支持多模型配置的 AI 聊天客户端
 - [扫雷](minesweeper.html) - 经典 Windows 风格扫雷游戏
 - [2048](2048.html) - 经典数字合并游戏
 - [贪吃蛇](snake.html) - 经典贪吃蛇游戏
