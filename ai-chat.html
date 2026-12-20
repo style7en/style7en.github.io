@@ -950,11 +950,12 @@
             transition: background var(--dur) var(--ease), opacity var(--dur) var(--ease);
         }
         .btn:disabled { opacity: 0.45; cursor: not-allowed; }
-        .btn-primary { color: #fff; background: var(--brand); }
-        .btn-primary:hover:not(:disabled) { background: var(--brand-hover); }
         .btn-outlined { color: var(--label-1); background: transparent; border-color: var(--border-l2); font-weight: 400; }
         .btn-outlined:hover:not(:disabled) { background: var(--interactive-hover); }
-        .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+        .form-test-row { display: flex; align-items: center; gap: 10px; }
+        #form-test-status { font-size: 12px; color: var(--label-3); }
+        #form-test-status.ok { color: #2e9e57; }
+        #form-test-status.err { color: var(--danger); }
 
         .model-list { margin-bottom: 2px; }
         .model-item {
@@ -1211,14 +1212,17 @@
                 <label>上下文（tokens）</label>
                 <input type="number" id="model-context-tokens" placeholder="默认 256K，超出丢弃最早消息" min="500" max="2000000" step="1024">
             </div>
+            <div class="form-group form-row">
+                <label>模型测试</label>
+                <div class="form-test-row">
+                    <button class="btn btn-outlined" id="form-test-btn" disabled>测试连接</button>
+                    <span id="form-test-status"></span>
+                </div>
+            </div>
             <hr class="modal-divider">
             <div class="form-group form-row">
                 <label>联网搜索 Key</label>
                 <input type="text" id="search-key" placeholder="tvly-xxx，tavily.com 免费申请，用于输入框联网按钮">
-            </div>
-            <div class="modal-actions">
-                <button class="btn btn-outlined" id="close-settings-btn2">关闭</button>
-                <button class="btn btn-primary" id="save-model-btn">保存模型</button>
             </div>
         </div>
     </div>
@@ -1608,6 +1612,19 @@
             showToast('已删除', 'success');
         }
 
+        // 探测服务可用性与视觉能力，返回是否支持视觉
+        async function probeModel(config) {
+            const res = await fetch(getApiUrl(config.apiUrl), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${config.apiKey}` },
+                body: JSON.stringify({ model: config.model, messages: [{ role: 'user', content: 'hi' }], stream: false })
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+            const data = await res.json().catch(() => ({}));
+            if (data.error) throw new Error(data.error.message || JSON.stringify(data.error));
+            return detectVision(config);
+        }
+
         async function testModel(modelId) {
             const btn = document.querySelector(`[data-action="test"][data-model-id="${modelId}"]`);
             const models = store.getModels();
@@ -1623,24 +1640,12 @@
             btn.textContent = '测试中...';
 
             try {
-                const res = await fetch(getApiUrl(model.apiUrl), {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${model.apiKey}` },
-                    body: JSON.stringify({ model: model.model, messages: [{ role: 'user', content: 'hi' }], stream: false })
-                });
-                if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
-                const data = await res.json();
-                if (data.error) throw new Error(data.error.message || JSON.stringify(data.error));
-
+                const vision = await probeModel(model);
                 model.status = 'ok';
+                model.vision = vision;
                 btn.className = 'btn-test status-ok';
-                btn.textContent = '检测视觉...';
-
-                model.vision = await detectVision(model);
-
-                btn.className = 'btn-test status-ok';
-                btn.textContent = model.vision ? '✓ 可用·视觉' : '✓ 可用';
-                showToast(model.vision ? '连接成功，支持视觉' : '连接成功（纯文本）', 'success');
+                btn.textContent = vision ? '✓ 可用·视觉' : '✓ 可用';
+                showToast(vision ? '连接成功，支持视觉' : '连接成功（纯文本）', 'success');
             } catch (err) {
                 model.status = 'error';
                 btn.className = 'btn-test status-error';
@@ -1681,55 +1686,97 @@
             }
         }
 
-        function saveModelConfig() {
-            // 搜索 Key 独立保存，不依赖模型表单校验
-            const searchKeyVal = document.getElementById('search-key').value.trim();
-            localStorage.setItem(SK.searchKey, searchKeyVal);
-            if (!searchKeyVal && searchEnabled) {
-                searchEnabled = false;
-                document.getElementById('search-btn').classList.remove('active');
-            }
-
+        // --- 表单自动保存 + 服务测试（无保存按钮：填全即自动保存） ---
+        function readFormConfig() {
             const nameEl = document.getElementById('config-name');
-            const editId = nameEl.dataset.editId || '';
-            const config = {
-                id: editId || 'model_' + Date.now(),
+            return {
+                id: nameEl.dataset.editId || 'model_' + Date.now(),
                 configName: nameEl.value.trim(),
                 apiUrl: document.getElementById('api-url').value.trim(),
                 apiKey: document.getElementById('api-key').value.trim(),
                 model: document.getElementById('model-name').value.trim(),
                 contextTokens: parseInt(document.getElementById('model-context-tokens').value, 10) || DEFAULT_CONTEXT_TOKENS
             };
+        }
 
-            if (!config.configName && !config.apiUrl && !config.model && !config.apiKey) {
-                // 模型表单全空：只填了搜索 Key 时直接提示已保存，不误报模型信息不全
-                if (searchKeyVal) return showToast('搜索 Key 已保存', 'success');
-                return showToast('请填写配置名称', 'error');
-            }
-            if (!config.configName) return showToast('请填写配置名称', 'error');
-            if (!config.apiUrl || !config.model) return showToast('请填写 API URL 和模型名称', 'error');
-
+        function autoSaveModelConfig() {
+            const nameEl = document.getElementById('config-name');
+            const config = readFormConfig();
+            if (!config.configName || !config.apiUrl || !config.model) return null;
+            if (!/^https?:\/\//i.test(config.apiUrl)) return null;
             const models = store.getModels();
-            if (editId) {
-                const i = models.findIndex(m => m.id === editId);
-                if (i >= 0) models[i] = { ...config, status: models[i].status, vision: models[i].vision };
+            const editId = nameEl.dataset.editId || '';
+            let i = editId ? models.findIndex(m => m.id === editId) : -1;
+            if (i < 0) i = models.findIndex(m => m.configName === config.configName);
+            if (i >= 0) {
+                models[i] = { ...config, id: models[i].id, status: models[i].status, vision: models[i].vision };
+                config.id = models[i].id;
             } else {
-                const i = models.findIndex(m => m.configName === config.configName);
-                if (i >= 0) {
-                    if (!confirm('配置名称已存在，是否覆盖？')) return;
-                    // 保留原 id/测试状态，避免 activeId 悬空、重复测试
-                    models[i] = { ...config, id: models[i].id, status: models[i].status, vision: models[i].vision };
-                } else {
-                    models.push(config);
-                }
+                models.push(config);
             }
-
             store.saveModels(models);
-            if (!store.getActiveId() || editId) store.setActiveId(config.id);
+            nameEl.dataset.editId = config.id; // 后续修改更新同一模型，不重复创建
+            if (!store.getActiveId()) store.setActiveId(config.id);
             refreshModelUI();
             updateVisionUI();
-            clearForm();
-            showToast('保存成功', 'success');
+            return config;
+        }
+
+        function setFormTestStatus(text, cls) {
+            const el = document.getElementById('form-test-status');
+            el.textContent = text;
+            el.className = cls || '';
+        }
+
+        function markSavedModelStatus(config, status, vision) {
+            const models = store.getModels();
+            const m = models.find(x => x.id === config.id) || models.find(x => x.configName === config.configName);
+            if (!m) return;
+            m.status = status;
+            if (vision !== undefined) m.vision = vision;
+            store.saveModels(models);
+            refreshModelUI();
+            updateVisionUI();
+        }
+
+        async function runFormTest() {
+            const config = readFormConfig();
+            if (!config.apiUrl || !config.model || !config.apiKey) { setFormTestStatus('需填写 URL、模型名和 Key', 'err'); return; }
+            const btn = document.getElementById('form-test-btn');
+            btn.disabled = true;
+            setFormTestStatus('测试中…', '');
+            try {
+                const vision = await probeModel(config);
+                setFormTestStatus(vision ? '✓ 可用 · 支持视觉' : '✓ 可用', 'ok');
+                markSavedModelStatus(config, 'ok', vision);
+            } catch (err) {
+                setFormTestStatus('✗ ' + err.message, 'err');
+                markSavedModelStatus(config, 'error', undefined);
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        let autoSaveTimer = null;
+        let lastTestSig = '';
+        function onSettingsFormInput() {
+            const sk = document.getElementById('search-key').value.trim();
+            localStorage.setItem(SK.searchKey, sk);
+            if (!sk && searchEnabled) {
+                searchEnabled = false;
+                document.getElementById('search-btn').classList.remove('active');
+            }
+            clearTimeout(autoSaveTimer);
+            autoSaveTimer = setTimeout(() => {
+                const config = autoSaveModelConfig();
+                const full = !!(config && config.apiKey);
+                document.getElementById('form-test-btn').disabled = !full;
+                // 填全后自动测试一次（同一 url+key+model 不重复测）
+                if (full) {
+                    const sig = config.apiUrl + '|' + config.apiKey + '|' + config.model;
+                    if (sig !== lastTestSig) { lastTestSig = sig; runFormTest(); }
+                }
+            }, 600);
         }
 
         // --- chat ---
@@ -2130,6 +2177,8 @@
             refreshModelUI();
             clearForm();
             document.getElementById('search-key').value = localStorage.getItem(SK.searchKey) || '';
+            setFormTestStatus('', '');
+            document.getElementById('form-test-btn').disabled = true;
             document.getElementById('settings-modal').classList.add('show');
         }
 
@@ -2176,19 +2225,14 @@
             document.getElementById('menu-btn').addEventListener('click', openDrawer);
             document.getElementById('drawer-mask').addEventListener('click', closeDrawer);
             document.getElementById('close-settings-btn').addEventListener('click', hideSettings);
-            document.getElementById('close-settings-btn2').addEventListener('click', hideSettings);
-            document.getElementById('save-model-btn').addEventListener('click', saveModelConfig);
+            ['config-name', 'api-url', 'api-key', 'model-name', 'model-context-tokens', 'search-key'].forEach(id => {
+                document.getElementById(id).addEventListener('input', onSettingsFormInput);
+            });
+            document.getElementById('form-test-btn').addEventListener('click', runFormTest);
             document.getElementById('search-btn').addEventListener('click', () => {
                 if (!localStorage.getItem(SK.searchKey)) { showToast('请先在设置中填写联网搜索 Key', 'error'); showSettings(); return; }
                 searchEnabled = !searchEnabled;
                 document.getElementById('search-btn').classList.toggle('active', searchEnabled);
-            });
-            document.getElementById('search-key').addEventListener('change', e => {
-                localStorage.setItem(SK.searchKey, e.target.value.trim());
-                if (!e.target.value.trim() && searchEnabled) {
-                    searchEnabled = false;
-                    document.getElementById('search-btn').classList.remove('active');
-                }
             });
 
             let modalMouseDownTarget = null;
@@ -2216,7 +2260,10 @@
             lightboxImg.addEventListener('click', e => e.stopPropagation());
             lightbox.addEventListener('click', () => lightbox.classList.remove('show'));
             document.addEventListener('keydown', e => {
-                if (e.key === 'Escape') lightbox.classList.remove('show');
+                if (e.key === 'Escape') {
+                    lightbox.classList.remove('show');
+                    hideSettings();
+                }
             });
             document.getElementById('msg-column').addEventListener('click', e => {
                 const img = e.target.closest('.msg-image, .md-body img');
