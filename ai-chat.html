@@ -761,6 +761,32 @@
             flex-shrink: 0;
         }
         #file-btn:hover { background: var(--interactive-hover); }
+        #search-btn {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 34px;
+            height: 34px;
+            padding: 0;
+            border: 1px solid var(--border-l2);
+            border-radius: 50%;
+            background: transparent;
+            color: var(--label-1);
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+        #search-btn:hover { background: var(--interactive-hover); }
+        #search-btn.active {
+            border-color: var(--brand);
+            color: var(--brand);
+            background: color-mix(in srgb, var(--brand) 10%, transparent);
+        }
+        .msg-search {
+            font-size: 11px;
+            color: var(--label-caption);
+            margin-bottom: 4px;
+            user-select: none;
+        }
         #file-preview {
             display: none;
             flex-wrap: wrap;
@@ -1121,6 +1147,9 @@
                     <div id="file-preview"></div>
                     <textarea id="message-input" placeholder="给 AI 发送消息..." rows="1"></textarea>
                     <div class="function-row">
+                        <button id="search-btn" title="联网搜索（需配置 Tavily Key）" aria-label="联网搜索">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                        </button>
                         <button id="file-btn" title="添加附件" aria-label="添加附件">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
                         </button>
@@ -1182,6 +1211,11 @@
                 <label>上下文（tokens）</label>
                 <input type="number" id="model-context-tokens" placeholder="默认 256K，超出丢弃最早消息" min="500" max="2000000" step="1024">
             </div>
+            <hr class="modal-divider">
+            <div class="form-group form-row">
+                <label>联网搜索 Key</label>
+                <input type="text" id="search-key" placeholder="tvly-xxx，tavily.com 免费申请，用于输入框联网按钮">
+            </div>
             <div class="modal-actions">
                 <button class="btn btn-outlined" id="close-settings-btn2">关闭</button>
                 <button class="btn btn-primary" id="save-model-btn">保存模型</button>
@@ -1200,7 +1234,8 @@
             history: 'aichat_history',
             activeModel: 'aichat_active_model',
             theme: 'aichat_theme',
-            siderCollapsed: 'aichat_sider_collapsed'
+            siderCollapsed: 'aichat_sider_collapsed',
+            searchKey: 'aichat_search_key'
         };
 
         const PRESETS = {
@@ -1320,6 +1355,22 @@
 
         function stopGeneration() {
             if (abortController) abortController.abort();
+        }
+
+        // --- 联网搜索（Tavily，浏览器直连，结果注入上下文，任意模型可用） ---
+        let searchEnabled = false;
+
+        async function webSearch(query) {
+            const key = localStorage.getItem(SK.searchKey);
+            if (!key) return null;
+            const res = await fetch('https://api.tavily.com/search', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+                body: JSON.stringify({ query, max_results: 5, search_depth: 'basic' })
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            return (data.results || []).map(r => ({ title: r.title || '', url: r.url || '', content: r.content || '' }));
         }
 
         // 当前激活模型是否支持视觉，据此显示/隐藏图片相关 UI
@@ -1688,6 +1739,10 @@
                 wrapper.appendChild(files);
             }
 
+            if (msg.role === 'user' && msg.search) {
+                wrapper.appendChild(buildSearchChip(msg.search));
+            }
+
             if (Array.isArray(msg.content)) {
                 msg.content.forEach(part => {
                     if (part.type === 'text' && part.text) {
@@ -1722,6 +1777,13 @@
             const rate = stats.c / Math.max(0.1, stats.s);
             st.textContent = `↑${fmtK(stats.p)} ↓${fmtK(stats.c)} tokens · ${stats.s}s · ${rate.toFixed(1)} tok/s`;
             return st;
+        }
+
+        function buildSearchChip(n) {
+            const el = document.createElement('div');
+            el.className = 'msg-search';
+            el.textContent = `🌐 联网搜索 · ${n} 条来源`;
+            return el;
         }
 
         function buildThinkingEl(text, secs, collapsed) {
@@ -1825,6 +1887,21 @@
             for (const f of pendingFiles) apiText += `\n\n【附件：${f.name}】\n${f.text}\n`;
             const displayText = content || (hasFiles ? `[附件: ${pendingFiles.map(f => f.name).join('、')}]` : '');
             if (!apiText.trim()) apiText = '请分析以上附件内容。';
+            // 联网搜索：结果注入 API 内容（展示内容保持干净）
+            let searchCount = 0;
+            if (searchEnabled && content) {
+                showToast('联网搜索中…');
+                try {
+                    const results = await webSearch(content);
+                    if (results && results.length) {
+                        apiText += '\n\n【网络搜索结果，供回答参考，请尽量注明来源链接】\n' +
+                            results.map((r, i) => `${i + 1}. ${r.title}\n${r.url}\n${r.content.slice(0, 600)}`).join('\n\n');
+                        searchCount = results.length;
+                    } else {
+                        showToast('联网搜索无结果', 'info');
+                    }
+                } catch { showToast('联网搜索失败，已按原内容发送', 'error'); }
+            }
             let userContent, apiContent;
             if (hasImages) {
                 userContent = [];
@@ -1837,10 +1914,9 @@
                 apiContent = apiText;
             }
             const userMsg = { role: 'user', content: userContent };
-            if (hasFiles) {
-                userMsg.apiContent = apiContent;
-                userMsg.files = pendingFiles.map(f => ({ name: f.name, size: f.size }));
-            }
+            if (hasFiles) userMsg.files = pendingFiles.map(f => ({ name: f.name, size: f.size }));
+            if (hasFiles || searchCount) userMsg.apiContent = apiContent;
+            if (searchCount) userMsg.search = searchCount;
             messages.push(userMsg);
             store.saveHistory(messages);
             document.querySelector('.interrupt-hint')?.remove();
@@ -2040,6 +2116,7 @@
         function showSettings() {
             refreshModelUI();
             clearForm();
+            document.getElementById('search-key').value = localStorage.getItem(SK.searchKey) || '';
             document.getElementById('settings-modal').classList.add('show');
         }
 
@@ -2088,6 +2165,18 @@
             document.getElementById('close-settings-btn').addEventListener('click', hideSettings);
             document.getElementById('close-settings-btn2').addEventListener('click', hideSettings);
             document.getElementById('save-model-btn').addEventListener('click', saveModelConfig);
+            document.getElementById('search-btn').addEventListener('click', () => {
+                if (!localStorage.getItem(SK.searchKey)) { showToast('请先在设置中填写联网搜索 Key', 'error'); showSettings(); return; }
+                searchEnabled = !searchEnabled;
+                document.getElementById('search-btn').classList.toggle('active', searchEnabled);
+            });
+            document.getElementById('search-key').addEventListener('change', e => {
+                localStorage.setItem(SK.searchKey, e.target.value.trim());
+                if (!e.target.value.trim() && searchEnabled) {
+                    searchEnabled = false;
+                    document.getElementById('search-btn').classList.remove('active');
+                }
+            });
 
             let modalMouseDownTarget = null;
             const settingsModal = document.getElementById('settings-modal');
