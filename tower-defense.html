@@ -128,6 +128,20 @@
         .stat-value {
             font-size: 22px;
             font-weight: 900;
+            text-align: right;
+            font-variant-numeric: tabular-nums;
+        }
+
+        /* 等级彩色徽章（与塔身颜色一致） */
+        .level-badge {
+            display: inline-block;
+            min-width: 18px;
+            padding: 0 5px;
+            border-radius: 9px;
+            font-weight: bold;
+            text-align: center;
+            color: #fff;
+            text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
         }
 
         .lives { color: var(--color-lives); }
@@ -725,8 +739,9 @@
             
             <h4>塔的类型</h4>
             <ul>
-                <li><strong>攻击塔</strong>（圆形）：单体攻击，伤害较高</li>
-                <li><strong>减速塔</strong>（方形）：范围攻击，降低敌人移动速度</li>
+                <li><strong>攻击塔</strong>（圆形、蓝边）：单体攻击，伤害较高</li>
+                <li><strong>减速塔</strong>（方形、橙边）：范围攻击，降低敌人移动速度</li>
+                <li>塔身颜色代表等级：<strong>银→绿→蓝→紫→红→金</strong>，越高越强</li>
             </ul>
             
             <h4>塔的合成升级</h4>
@@ -808,6 +823,14 @@
             const isDark = document.documentElement.dataset.theme === 'dark';
             gridCtx.fillStyle = isDark ? '#1a1a30' : '#d8d8e8';
             gridCtx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+
+            // 棋盘格淡色，增加底面层次感
+            gridCtx.fillStyle = isDark ? 'rgba(255, 255, 255, 0.02)' : 'rgba(255, 255, 255, 0.45)';
+            for (let y = 0; y < GRID_SIZE; y++) {
+                for (let x = 0; x < GRID_SIZE; x++) {
+                    if ((x + y) % 2 === 0) gridCtx.fillRect(x * CELL_SIZE, y * CELL_SIZE, CELL_SIZE, CELL_SIZE);
+                }
+            }
 
             gridCtx.strokeStyle = isDark ? '#3a3a5a' : '#c0c0d8';
             gridCtx.lineWidth = 1;
@@ -971,9 +994,11 @@
         // Particle colors for each wave
         const WAVE_COLORS = ['#ff4444', '#ff8844', '#ffcc44', '#ccaa44', '#66cc33', '#33ccaa', '#aa66cc', '#ff66aa', '#888888', '#555555'];
 
-        // Tower colors by level (gray, blue, purple, orange, red, gold)
-        const TOWER_COLORS = ['#9d9d9d', '#4177d4', '#9b4dca', '#ff8000', '#e62e2e', '#ffd700'];
-        const SLOW_TOWER_COLORS = ['#7a7a7a', '#2d5a9e', '#7a3dad', '#cc6600', '#b32424', '#ccaa00'];
+        // 等级色阶（两种塔共用，稀有度风格）：银→绿→蓝→紫→红→金
+        // 类型靠形状（圆形/方形）+ 边框颜色（蓝/橙）区分，与顶部卡片一致
+        const LEVEL_COLORS = ['#c9d2de', '#57c07f', '#4a90e2', '#a05ce0', '#f0544f', '#f5c33b'];
+        const TOWER_COLORS = LEVEL_COLORS;
+        const SLOW_TOWER_COLORS = LEVEL_COLORS;
 
         // Hover tower detection
         let hoveredTower = null;
@@ -1170,6 +1195,9 @@
         function showTowerTooltip(tower, clientX, clientY) {
             DOM.tooltipType.textContent = tower.type === 'slow' ? '减速塔' : '攻击塔';
             DOM.tooltipLevel.textContent = tower.level;
+            DOM.tooltipLevel.className = 'level-badge';
+            DOM.tooltipLevel.style.background = LEVEL_COLORS[tower.level - 1];
+            DOM.tooltipLevel.style.color = tower.level >= 6 ? '#6b4a00' : '#fff';
             DOM.tooltipAttack.textContent = tower.attack;
             DOM.tooltipRange.textContent = tower.range;
             DOM.tooltipInterval.textContent = tower.interval;
@@ -1217,6 +1245,9 @@
             DOM.selectedTower.classList.add('filled');
             DOM.selType.textContent = tower.type === 'slow' ? '减速塔' : '攻击塔';
             DOM.selLevel.textContent = tower.level;
+            DOM.selLevel.className = 'level-badge';
+            DOM.selLevel.style.background = LEVEL_COLORS[tower.level - 1];
+            DOM.selLevel.style.color = tower.level >= 6 ? '#6b4a00' : '#fff';
             DOM.selAttack.textContent = tower.attack;
             DOM.selRange.textContent = tower.range;
             DOM.selInterval.textContent = tower.interval;
@@ -1466,7 +1497,7 @@
                     hasReachedVictory = true;
                     isPaused = true;
                     DOM.pauseBtn.textContent = '继续';
-                    DOM.victoryScore.textContent = gameState.score;
+                    DOM.victoryScore.textContent = formatNumber(gameState.score);
                     DOM.victoryDialog.classList.remove('hidden');
                 }
             }
@@ -1875,20 +1906,34 @@
             // Draw cached grid background
             ctx.drawImage(gridCanvas, 0, 0);
 
-            // Draw path as highlighted grid cells
+            // 敌人路径：画成道路 + 虚线中线 + 起终点标记
             const path = generatePath();
-            const pathSet = new Set();
-            for (const p of path) {
-                const gx = Math.floor(p.x / CELL_SIZE);
-                const gy = Math.floor(p.y / CELL_SIZE);
-                pathSet.add(`${gx},${gy}`);
-            }
+            if (path && path.length > 1) {
+                ctx.save();
+                ctx.lineCap = 'round';
+                ctx.lineJoin = 'round';
+                ctx.beginPath();
+                ctx.moveTo(path[0].x, path[0].y);
+                for (let i = 1; i < path.length; i++) ctx.lineTo(path[i].x, path[i].y);
+                ctx.strokeStyle = isDarkTheme ? 'rgba(96, 102, 150, 0.5)' : 'rgba(150, 152, 184, 0.55)';
+                ctx.lineWidth = CELL_SIZE - 8;
+                ctx.stroke();
+                ctx.setLineDash([5, 7]);
+                ctx.strokeStyle = isDarkTheme ? 'rgba(170, 180, 230, 0.3)' : 'rgba(255, 255, 255, 0.5)';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+                ctx.restore();
 
-            // Draw highlighted path cells
-            for (const key of pathSet) {
-                const [gx, gy] = key.split(',').map(Number);
-                ctx.fillStyle = isDarkTheme ? 'rgba(80, 80, 120, 0.5)' : 'rgba(160, 160, 180, 0.4)';
-                ctx.fillRect(gx * CELL_SIZE + 1, gy * CELL_SIZE + 1, CELL_SIZE - 2, CELL_SIZE - 2);
+                const startPt = path[0];
+                const endPt = path[path.length - 1];
+                ctx.fillStyle = isDarkTheme ? '#5ad07a' : '#3aa85c';
+                ctx.beginPath();
+                ctx.arc(startPt.x, startPt.y, 5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = isDarkTheme ? '#f06060' : '#d04040';
+                ctx.beginPath();
+                ctx.arc(endPt.x, endPt.y, 5, 0, Math.PI * 2);
+                ctx.fill();
             }
 
             // Draw tower attack range for selected tower
@@ -1899,6 +1944,17 @@
                 ctx.fill();
                 ctx.strokeStyle = isDarkTheme ? 'rgba(74, 144, 208, 0.5)' : 'rgba(64, 144, 208, 0.5)';
                 ctx.lineWidth = 2;
+                ctx.stroke();
+                // 选中塔高亮描边（跟随塔形状：攻击塔=圆，减速塔=圆角方框）
+                ctx.strokeStyle = isDarkTheme ? '#8ec4ff' : '#2f6fc0';
+                ctx.lineWidth = 2.5;
+                ctx.beginPath();
+                if (selectedTower.type === 'slow') {
+                    const s = CELL_SIZE + 3;
+                    ctx.roundRect(selectedTower.x - s / 2, selectedTower.y - s / 2, s, s, 6);
+                } else {
+                    ctx.arc(selectedTower.x, selectedTower.y, CELL_SIZE / 2 + 1, 0, Math.PI * 2);
+                }
                 ctx.stroke();
             }
 
@@ -1942,11 +1998,13 @@
                 }
             }
 
-            // Tower outer ring color based on theme
-            const towerOuterColor = isDarkTheme ? '#3a3a5c' : '#a0a0b0';
+            // 类型边框色（与卡片一致）：攻击塔蓝、减速塔橙
+            const attackRingColor = isDarkTheme ? '#6ab0f0' : '#2f6fc0';
+            const slowRingColor = isDarkTheme ? '#f0a866' : '#d97a2e';
 
             for (const tower of gameState.towers) {
-                const color = tower.type === 'slow' ? SLOW_TOWER_COLORS[tower.level - 1] : TOWER_COLORS[tower.level - 1];
+                const color = LEVEL_COLORS[tower.level - 1];
+                const ringColor = tower.type === 'slow' ? slowRingColor : attackRingColor;
 
                 const cx = tower.x;
                 const cy = tower.y;
@@ -1964,12 +2022,18 @@
                         : 1.3 - 0.3 * ((progress - 0.5) * 2);
                 }
 
+                // 6级金塔光晕
+                if (tower.level >= 6) {
+                    ctx.shadowColor = 'rgba(255, 200, 60, 0.85)';
+                    ctx.shadowBlur = 10;
+                }
+
                 if (tower.type === 'slow') {
                     // Draw rounded square for slow tower with scale animation
                     const scaledSize = size * scale;
                     const offset = (scaledSize - size) / 2;
 
-                    ctx.fillStyle = towerOuterColor;
+                    ctx.fillStyle = ringColor;
                     const outerSize = scaledSize + 4;
                     ctx.beginPath();
                     ctx.roundRect(cx - outerSize / 2, cy - outerSize / 2, outerSize, outerSize, 4);
@@ -1990,7 +2054,7 @@
                     const scaledRadius = radius * scale;
 
                     // Outer ring
-                    ctx.fillStyle = towerOuterColor;
+                    ctx.fillStyle = ringColor;
                     ctx.beginPath();
                     ctx.arc(cx, cy, scaledRadius + 2, 0, Math.PI * 2);
                     ctx.fill();
@@ -2008,16 +2072,23 @@
                     ctx.fill();
                 }
 
-                // Level text
+                ctx.shadowBlur = 0;
+
+                // Level text：金塔用深色字，其余白字柔和描边
                 ctx.font = 'bold 14px "Microsoft YaHei", sans-serif';
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'middle';
-                ctx.strokeStyle = '#000';
-                ctx.lineWidth = 3;
                 ctx.lineJoin = 'round';
-                ctx.strokeText(tower.level, cx, cy);
-                ctx.fillStyle = '#fff';
-                ctx.fillText(tower.level, cx, cy);
+                if (tower.level >= 6) {
+                    ctx.fillStyle = '#6b4a00';
+                    ctx.fillText(tower.level, cx, cy);
+                } else {
+                    ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
+                    ctx.lineWidth = 2.5;
+                    ctx.strokeText(tower.level, cx, cy);
+                    ctx.fillStyle = '#fff';
+                    ctx.fillText(tower.level, cx, cy);
+                }
             }
 
             // Draw monsters (combined loop for performance)
@@ -2097,7 +2168,8 @@
 
                 // Get stats for preview
                 const stats = selectedTowerType === 'attack' ? TOWER_STATS[1] : SLOW_TOWER_STATS[1];
-                const color = selectedTowerType === 'attack' ? TOWER_COLORS[0] : SLOW_TOWER_COLORS[0];
+                const color = selectedTowerType === 'attack' ? '#4090d0' : '#e08040';
+                const previewRingColor = selectedTowerType === 'slow' ? slowRingColor : attackRingColor;
                 const radius = CELL_SIZE / 2 - 2;
                 const size = radius * 2;
 
@@ -2118,7 +2190,7 @@
                 ctx.globalAlpha = 0.7;
 
                 if (selectedTowerType === 'slow') {
-                    ctx.fillStyle = towerOuterColor;
+                    ctx.fillStyle = previewRingColor;
                     ctx.beginPath();
                     ctx.roundRect(previewX - (size + 4) / 2, previewY - (size + 4) / 2, size + 4, size + 4, 4);
                     ctx.fill();
@@ -2133,7 +2205,7 @@
                     ctx.roundRect(previewX - size / 2 + 3, previewY - size / 2 + 3, size * 0.4, size * 0.4, 2);
                     ctx.fill();
                 } else {
-                    ctx.fillStyle = towerOuterColor;
+                    ctx.fillStyle = previewRingColor;
                     ctx.beginPath();
                     ctx.arc(previewX, previewY, radius + 2, 0, Math.PI * 2);
                     ctx.fill();
@@ -2161,8 +2233,16 @@
 
         function updateUI() {
             DOM.lives.textContent = gameState.lives;
-            DOM.score.textContent = gameState.score;
+            DOM.score.textContent = formatNumber(gameState.score);
+            DOM.score.title = gameState.score.toLocaleString();
             DOM.wave.textContent = gameState.wave;
+        }
+
+        // 大数字紧凑显示，避免分数溢出面板（悬停可看完整值）
+        function formatNumber(n) {
+            if (n >= 1e8) return (n / 1e8).toFixed(2).replace(/\.?0+$/, '') + '亿';
+            if (n >= 1e4) return (n / 1e4).toFixed(1).replace(/\.0$/, '') + '万';
+            return String(n);
         }
 
         function endGame() {
