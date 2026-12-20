@@ -1921,9 +1921,11 @@
 
         function appendMsg(msg) {
             document.getElementById('empty-state').style.display = 'none';
-            document.getElementById('msg-column').appendChild(createMsgEl(msg));
+            const el = createMsgEl(msg);
+            document.getElementById('msg-column').appendChild(el);
             updateChatTitle();
             scrollBottom(true);
+            return el;
         }
 
         async function sendMessage() {
@@ -1947,40 +1949,21 @@
             for (const f of pendingFiles) apiText += `\n\n【附件：${f.name}】\n${f.text}\n`;
             const displayText = content || (hasFiles ? `[附件: ${pendingFiles.map(f => f.name).join('、')}]` : '');
             if (!apiText.trim()) apiText = '请分析以上附件内容。';
-            // 联网搜索：结果注入 API 内容（展示内容保持干净）
-            let searchCount = 0;
-            if (searchEnabled && content) {
-                showToast('联网搜索中…');
-                try {
-                    const results = await webSearch(content);
-                    if (results && results.length) {
-                        apiText += '\n\n【网络搜索结果，供回答参考，请尽量注明来源链接】\n' +
-                            results.map((r, i) => `${i + 1}. ${r.title}\n${r.url}\n${r.content.slice(0, 600)}`).join('\n\n');
-                        searchCount = results.length;
-                    } else {
-                        showToast('联网搜索无结果', 'info');
-                    }
-                } catch { showToast('联网搜索失败，已按原内容发送', 'error'); }
-            }
-            let userContent, apiContent;
+            const sentImages = [...pendingImages];
+            let userContent;
             if (hasImages) {
                 userContent = [];
                 if (displayText) userContent.push({ type: 'text', text: displayText });
-                pendingImages.forEach(url => userContent.push({ type: 'image_url', image_url: { url } }));
-                apiContent = [{ type: 'text', text: apiText }];
-                pendingImages.forEach(url => apiContent.push({ type: 'image_url', image_url: { url } }));
+                sentImages.forEach(url => userContent.push({ type: 'image_url', image_url: { url } }));
             } else {
                 userContent = displayText;
-                apiContent = apiText;
             }
             const userMsg = { role: 'user', content: userContent };
             if (hasFiles) userMsg.files = pendingFiles.map(f => ({ name: f.name, size: f.size }));
-            if (hasFiles || searchCount) userMsg.apiContent = apiContent;
-            if (searchCount) userMsg.search = searchCount;
             messages.push(userMsg);
             store.saveHistory(messages);
             document.querySelector('.interrupt-hint')?.remove();
-            appendMsg(userMsg);
+            const userEl = appendMsg(userMsg);
 
             input.value = '';
             input.style.height = 'auto';
@@ -1991,8 +1974,42 @@
             updateSendBtnState();
 
             const loadingWrapper = createLoadingEl();
+            const loadingText = loadingWrapper.querySelector('.waiting-text');
             document.getElementById('msg-column').appendChild(loadingWrapper);
             scrollBottom(true);
+
+            // 联网搜索：会话流内显示“联网搜索中”，结果注入 API 内容
+            let searchCount = 0;
+            if (searchEnabled && content) {
+                loadingText.textContent = '联网搜索中…';
+                try {
+                    const results = await webSearch(content);
+                    if (results && results.length) {
+                        apiText += '\n\n【网络搜索结果，供回答参考，请尽量注明来源链接】\n' +
+                            results.map((r, i) => `${i + 1}. ${r.title}\n${r.url}\n${r.content.slice(0, 600)}`).join('\n\n');
+                        searchCount = results.length;
+                    } else {
+                        showToast('联网搜索无结果', 'info');
+                    }
+                } catch { showToast('联网搜索失败，已按原内容发送', 'error'); }
+                loadingText.textContent = '模型思考中...';
+            }
+
+            let apiContent;
+            if (hasImages) {
+                apiContent = [{ type: 'text', text: apiText }];
+                sentImages.forEach(url => apiContent.push({ type: 'image_url', image_url: { url } }));
+            } else {
+                apiContent = apiText;
+            }
+            if (hasFiles || searchCount) {
+                userMsg.apiContent = apiContent;
+                if (searchCount) {
+                    userMsg.search = searchCount;
+                    userEl.insertBefore(buildSearchChip(searchCount), userEl.firstChild);
+                }
+                store.saveHistory(messages);
+            }
 
             const apiPayload = trimToTokenBudget(
                 messages.filter(m => m.role !== 'error'),
