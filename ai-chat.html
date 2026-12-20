@@ -1682,6 +1682,14 @@
         }
 
         function saveModelConfig() {
+            // 搜索 Key 独立保存，不依赖模型表单校验
+            const searchKeyVal = document.getElementById('search-key').value.trim();
+            localStorage.setItem(SK.searchKey, searchKeyVal);
+            if (!searchKeyVal && searchEnabled) {
+                searchEnabled = false;
+                document.getElementById('search-btn').classList.remove('active');
+            }
+
             const nameEl = document.getElementById('config-name');
             const editId = nameEl.dataset.editId || '';
             const config = {
@@ -1693,6 +1701,11 @@
                 contextTokens: parseInt(document.getElementById('model-context-tokens').value, 10) || DEFAULT_CONTEXT_TOKENS
             };
 
+            if (!config.configName && !config.apiUrl && !config.model && !config.apiKey) {
+                // 模型表单全空：只填了搜索 Key 时直接提示已保存，不误报模型信息不全
+                if (searchKeyVal) return showToast('搜索 Key 已保存', 'success');
+                return showToast('请填写配置名称', 'error');
+            }
             if (!config.configName) return showToast('请填写配置名称', 'error');
             if (!config.apiUrl || !config.model) return showToast('请填写 API URL 和模型名称', 'error');
 
