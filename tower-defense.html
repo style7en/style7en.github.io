@@ -95,7 +95,11 @@
         #gameCanvas {
             border: 3px solid var(--border-primary);
             border-radius: 10px;
-            image-rendering: pixelated;
+            /* 显示尺寸固定 450px（与改动前一致）；后备缓冲区由 applyCanvasScale()
+               按 devicePixelRatio 放大，只提升清晰度，不改变界面大小 */
+            width: 450px;
+            height: 450px;
+            box-sizing: content-box; /* 内容区严格 450px，与后备缓冲区 1:1 对应（全局 border-box 会把边框算进去） */
             cursor: crosshair;
             box-shadow: var(--shadow-primary);
         }
@@ -108,7 +112,7 @@
             min-width: 190px;
             display: flex;
             flex-direction: column;
-            gap: 8px;
+            gap: 6px;
             box-shadow: var(--shadow-primary);
         }
 
@@ -116,7 +120,7 @@
             display: flex;
             justify-content: space-between;
             align-items: center;
-            padding: 3px 2px;
+            padding: 2px 2px;
             border-bottom: 1px solid var(--border-secondary);
         }
 
@@ -126,7 +130,7 @@
         }
 
         .stat-value {
-            font-size: 22px;
+            font-size: 20px;
             font-weight: 900;
             text-align: right;
             font-variant-numeric: tabular-nums;
@@ -327,7 +331,10 @@
             background: var(--bg-tertiary);
             border: 1px dashed var(--border-primary);
             border-radius: 8px;
-            min-height: 150px;
+            /* 高度由 snapLayout() 同步为画布高度，这里自动吸收剩余空间 */
+            flex: 1;
+            min-height: 0;
+            overflow: hidden;
             display: flex;
             flex-direction: column;
             transition: border-color 0.15s, background 0.15s;
@@ -353,13 +360,20 @@
         #selProps {
             display: flex;
             flex-direction: column;
-            gap: 2px;
+            gap: 1px;
+            flex: 1;
+            min-height: 0;
+            overflow-y: auto;
+        }
+
+        #selProps > div {
+            line-height: 1.35;
         }
 
         .selected-tower .title {
             color: var(--accent-primary);
             font-weight: bold;
-            margin-bottom: 5px;
+            margin-bottom: 3px;
         }
 
         .selected-tower .prop {
@@ -367,7 +381,8 @@
         }
 
         .delete-btn {
-            margin-top: 4px;
+            margin-top: auto;
+            flex-shrink: 0;
             padding: 3px 6px;
             font-size: 10px;
             font-family: inherit;
@@ -383,7 +398,7 @@
         }
 
         .restart-btn-small {
-            padding: 6px 4px;
+            padding: 5px 4px;
             font-size: 12px;
             font-family: inherit;
             background: var(--bg-tertiary);
@@ -418,7 +433,7 @@
             display: flex;
             align-items: center;
             gap: 8px;
-            padding: 8px 7px;
+            padding: 7px 7px;
             background: var(--bg-tertiary);
             border: 2px solid var(--border-secondary);
             border-radius: 10px;
@@ -592,6 +607,8 @@
 
             .selected-tower {
                 font-size: 12px;
+                flex: none;
+                min-height: 120px;
             }
 
             .delete-btn {
@@ -679,8 +696,8 @@
                     <div>攻击范围: <span id="selRange">-</span></div>
                     <div>攻击间隔: <span id="selInterval">-</span>ms</div>
                     <div id="selSlowDiv">减速: <span id="selSlow">-</span>%</div>
-                    <button class="delete-btn" onclick="deleteSelectedTower()">删除防御塔</button>
                 </div>
+                <button class="delete-btn hidden" id="deleteBtn" onclick="deleteSelectedTower()">删除防御塔</button>
             </div>
         </div>
     </div>
@@ -848,6 +865,24 @@
         }
         initGridCanvas();
 
+        /* 高分屏适配：把画布后备缓冲区放大到 devicePixelRatio 倍，
+           绘图坐标仍用 450×450 逻辑坐标（通过 setTransform 缩放），
+           避免 Windows 显示缩放/浏览器缩放下位图被非整数倍拉伸导致模糊、边框发粗 */
+        let canvasDpr = 0;
+        function applyCanvasScale() {
+            const dpr = Math.max(1, window.devicePixelRatio || 1);
+            if (dpr === canvasDpr) return;
+            canvasDpr = dpr;
+            canvas.width = GAME_WIDTH * dpr;
+            canvas.height = GAME_HEIGHT * dpr;
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            gridCanvas.width = GAME_WIDTH * dpr;
+            gridCanvas.height = GAME_HEIGHT * dpr;
+            gridCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            initGridCanvas();
+        }
+        applyCanvasScale();
+
         // 主题相关
         let isDarkTheme = false;
 
@@ -869,11 +904,22 @@
         }
         loadTheme();
 
-        /* 画布是 image-rendering: pixelated 的像素画风，
-           弹性居中会让画布落在 0.5px 半像素位置，重绘时在两个相位间翻转，
-           视觉上就是栅格上下微晃。这里把容器吸附到整数像素位置 */
+        /* 把容器吸附到整数像素位置，避免布局落在半像素位置导致重绘抖动 */
         function snapLayout() {
             const c = document.querySelector('.game-container');
+
+            /* 浏览器缩放会改变 devicePixelRatio 并触发 resize，这里同步重建高分屏缓冲区 */
+            applyCanvasScale();
+
+            /* 桌面端：右侧面板高度锁定为画布高度，两边底边对齐；
+               属性区 flex:1 自动吸收/压缩剩余空间（先于居中计算，保证高度准确） */
+            const panel = document.querySelector('.ui-panel');
+            if (window.matchMedia('(max-width: 600px)').matches) {
+                panel.style.height = '';
+            } else {
+                panel.style.height = Math.round(canvas.getBoundingClientRect().height) + 'px';
+            }
+
             const availX = document.body.clientWidth - 20; /* 减去 body 左右 padding */
             const availY = document.documentElement.clientHeight - 24; /* 减去 body 上下 padding */
             c.style.marginLeft = Math.max(0, Math.floor((availX - c.offsetWidth) / 2)) + 'px';
@@ -1026,9 +1072,9 @@
 
         canvas.addEventListener('mousemove', (e) => {
             const rect = canvas.getBoundingClientRect();
-            // 计算缩放比例（canvas可能被CSS缩放）
-            const scaleX = canvas.width / rect.width;
-            const scaleY = canvas.height / rect.height;
+            // 逻辑坐标映射（canvas 后备缓冲区按 dpr 放大，这里用逻辑尺寸换算）
+            const scaleX = GAME_WIDTH / rect.width;
+            const scaleY = GAME_HEIGHT / rect.height;
             mousePos.x = (e.clientX - rect.left) * scaleX;
             mousePos.y = (e.clientY - rect.top) * scaleY;
 
@@ -1080,8 +1126,8 @@
             if (gameState.gameOver) return;
 
             const rect = canvas.getBoundingClientRect();
-            const scaleX = canvas.width / rect.width;
-            const scaleY = canvas.height / rect.height;
+            const scaleX = GAME_WIDTH / rect.width;
+            const scaleY = GAME_HEIGHT / rect.height;
             const x = (e.clientX - rect.left) * scaleX;
             const y = (e.clientY - rect.top) * scaleY;
 
@@ -1128,9 +1174,9 @@
         function getTouchPos(e) {
             const rect = canvas.getBoundingClientRect();
             const touch = e.touches[0] || e.changedTouches[0];
-            // 计算缩放比例
-            const scaleX = canvas.width / rect.width;
-            const scaleY = canvas.height / rect.height;
+            // 逻辑坐标映射（与鼠标一致，用逻辑尺寸换算）
+            const scaleX = GAME_WIDTH / rect.width;
+            const scaleY = GAME_HEIGHT / rect.height;
             return {
                 x: (touch.clientX - rect.left) * scaleX,
                 y: (touch.clientY - rect.top) * scaleY
@@ -1242,6 +1288,7 @@
         function showTowerInfo(tower) {
             document.getElementById('selEmpty').classList.add('hidden');
             document.getElementById('selProps').classList.remove('hidden');
+            document.getElementById('deleteBtn').classList.remove('hidden');
             DOM.selectedTower.classList.add('filled');
             DOM.selType.textContent = tower.type === 'slow' ? '减速塔' : '攻击塔';
             DOM.selLevel.textContent = tower.level;
@@ -1265,6 +1312,7 @@
         function hideSelectedTowerPanel() {
             document.getElementById('selEmpty').classList.remove('hidden');
             document.getElementById('selProps').classList.add('hidden');
+            document.getElementById('deleteBtn').classList.add('hidden');
             DOM.selectedTower.classList.remove('filled');
         }
 
@@ -1904,7 +1952,7 @@
 
         function draw(now) {
             // Draw cached grid background
-            ctx.drawImage(gridCanvas, 0, 0);
+            ctx.drawImage(gridCanvas, 0, 0, GAME_WIDTH, GAME_HEIGHT);
 
             // 敌人路径：画成道路 + 虚线中线 + 起终点标记
             const path = generatePath();
